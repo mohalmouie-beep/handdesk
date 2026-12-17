@@ -98,6 +98,7 @@ function drawCamera() {
 
 // ---------- camera on/off, with a progress panel ----------
 const fmtMB = n => (n / 1e6).toFixed(1);
+const dlState = {};
 function onStep(id, state, detail) {
   const li = document.querySelector(`[data-step="${id}"]`); if (!li) return;
   li.className = state;
@@ -105,9 +106,32 @@ function onStep(id, state, detail) {
   else if (detail) {
     const k = detail.total ? Math.min(1, detail.loaded / detail.total) : 0;
     li.querySelector('.bar span').style.width = (k * 100).toFixed(1) + '%';
-    li.querySelector('.size').textContent = state === 'done' ? `${fmtMB(detail.loaded)} MB` : `${fmtMB(detail.loaded)} / ${fmtMB(detail.total)} MB · ${Math.round(k * 100)}%`;
+    li.querySelector('.size').textContent = detail.saved ? 'saved on this device' : state === 'done' ? `${fmtMB(detail.loaded)} MB` : `${fmtMB(detail.loaded)} / ${fmtMB(detail.total)} MB · ${Math.round(k * 100)}%`;
+    dlState[id] = { ...detail, state };
+  }
+  showPreload(id, state, detail);
+}
+// One line on the start card: the download happens as soon as the site opens.
+function showPreload(id, state, detail) {
+  const el = $('preload'), e = dlState.engine, m = dlState.model;
+  el.className = 'preload';
+  if (state === 'error' && id !== 'camera') { el.textContent = 'Hand tracking could not load: ' + detail; el.classList.add('err'); return; }
+  if (id === 'tracker' && state === 'done') {
+    const saved = e?.saved && m?.saved;
+    el.textContent = saved ? '✓ Hand tracking ready, loaded from this device (no download)' : '✓ Hand tracking ready. Saved on this device: next time, no download';
+    el.classList.add('ok'); return;
+  }
+  if (id === 'tracker') { el.textContent = 'Hand tracking: starting the tracker…'; return; }
+  if (e && m) {
+    const loaded = e.loaded + m.loaded, total = e.total + m.total;
+    if (e.state === 'done' && m.state === 'done') el.textContent = 'Hand tracking: files ready, starting…';
+    else el.textContent = `Hand tracking: downloading once, ${fmtMB(loaded)} / ${fmtMB(total)} MB (${Math.round(100 * loaded / total)}%)`;
   }
 }
+// Start loading as soon as the site opens, so the camera starts at once.
+if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the saved files when space is low
+source.load(onStep).catch(() => {});
 let starting = false;
 async function startCamera() {
   if (starting || source.running) return;

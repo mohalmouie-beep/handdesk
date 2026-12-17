@@ -10,6 +10,20 @@ const CAM_ERRORS = {
   NotReadableError: 'The camera is busy. Close other apps using it (Zoom, Teams, FaceTime…) and try again.',
 };
 
+// The two big files (tracking engine ≈9.6 MB, hand model ≈7.8 MB) are saved in the browser's Cache Storage after
+// the first download, so later visits load them from the device with no network. Same cache as sw.js.
+export const VENDOR_CACHE = 'handdesk-vendor-mediapipe-0.10.21';
+async function savedBytes(url) {
+  try { const hit = await (await caches.open(VENDOR_CACHE)).match(url); return hit ? new Uint8Array(await hit.arrayBuffer()) : null; }
+  catch { return null; } // no Cache Storage (e.g. private mode in some browsers): just download
+}
+async function saveBytes(url, bytes, type) {
+  try { await (await caches.open(VENDOR_CACHE)).put(url, new Response(bytes, { headers: { 'content-type': type } })); } catch {}
+}
+export async function isSaved() {
+  try { const c = await caches.open(VENDOR_CACHE); return !!(await c.match(new URL('../models/hand_landmarker.task', import.meta.url).href)); } catch { return false; }
+}
+
 // Download with progress. GitHub Pages may compress files, so Content-Length can be the compressed size:
 // then fall back to the expected size and never claim more than 99% before the end.
 async function fetchBytes(url, expected, onBytes) {
@@ -42,18 +56,24 @@ export class HandSource {
     const base = new URL('../', import.meta.url);
     const { FilesetResolver, HandLandmarker } = await import(new URL('lib/vision_bundle.mjs', base).href);
     const fileset = await FilesetResolver.forVisionTasks(new URL('wasm', base).href);
-    const dl = (id, url, expected) => {
+    const dl = async (id, url, expected, type) => {
+      const saved = await savedBytes(url);
+      if (saved) { onStep(id, 'done', { loaded: saved.length, total: saved.length, saved: true }); return saved; }
       onStep(id, 'active', { loaded: 0, total: expected });
-      return fetchBytes(url, expected, (loaded, total) => onStep(id, 'active', { loaded, total }))
-        .then(b => { onStep(id, 'done', { loaded: b.length, total: b.length }); return b; })
-        .catch(e => { onStep(id, 'error', e.message); throw e; });
+      try {
+        const b = await fetchBytes(url, expected, (loaded, total) => onStep(id, 'active', { loaded, total }));
+        await saveBytes(url, b, type);
+        onStep(id, 'done', { loaded: b.length, total: b.length });
+        return b;
+      } catch (e) { onStep(id, 'error', e.message); throw e; }
     };
     const [wasm, model] = await Promise.all([
-      dl('engine', fileset.wasmBinaryPath, fileset.wasmBinaryPath.includes('nosimd') ? 9.4e6 : 9.6e6),
-      dl('model', new URL('models/hand_landmarker.task', base).href, 7.8e6),
+      dl('engine', new URL(fileset.wasmBinaryPath, location.href).href, fileset.wasmBinaryPath.includes('nosimd') ? 9.4e6 : 9.6e6, 'application/wasm'),
+      dl('model', new URL('models/hand_landmarker.task', base).href, 7.8e6, 'application/octet-stream'),
     ]);
     fileset.wasmBinaryPath = URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' }));
     onStep('tracker', 'active', 'Starting the tracker on the graphics card…');
+    this.prepared = true;
     await new Promise(r => setTimeout(r, 30)); // let the page paint before the heavy work
     const make = delegate => HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetBuffer: model, delegate }, runningMode: 'VIDEO', numHands: 2,
@@ -61,6 +81,7 @@ export class HandSource {
     });
     try { this.landmarker = await make('GPU'); this.delegate = 'GPU'; }
     catch { onStep('tracker', 'active', 'No graphics card support: starting on the processor…'); this.landmarker = await make('CPU'); this.delegate = 'CPU'; }
+    onStep('tracker', 'done', `ready (${this.delegate === 'GPU' ? 'graphics card' : 'processor'})`);
   }
 
   async start(onStep = () => {}) {
