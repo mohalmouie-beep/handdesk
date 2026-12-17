@@ -15,7 +15,9 @@ export const GUIDE = `Gestures (hand in front of the camera, palm facing it)
 
 POINT  the cursor follows the middle of your palm
        (it holds still while you pinch or close your hand)
+       hands turned side-on to the camera are ignored
 TAP    pinch and release quickly: select, press buttons
+       (a pinch ends only when your fingers are clearly open again)
 OPEN   tap twice on a file or folder
 GRAB   pinch and hold, move, release: move windows and files
 DROP   release a file on a folder or the Trash to move it there
@@ -273,7 +275,8 @@ export class Desktop {
     } else if (p.mode === 'button') p.actEl.classList.toggle('pressed', this.hit(x, y).closest('[data-act]') === p.actEl);
   }
 
-  pointerUp(id, x = this.ptrs.get(id)?.x, y = this.ptrs.get(id)?.y, t = performance.now()) {
+  // vel: the hand's own velocity at release (px/s), if known: hands hold the cursor still while letting go.
+  pointerUp(id, x = this.ptrs.get(id)?.x, y = this.ptrs.get(id)?.y, t = performance.now(), vel = null) {
     const p = this.ptrs.get(id); if (!p) return;
     this.ptrs.delete(id);
     const quick = t - p.t0 < TAP_MS && Math.hypot(x - p.x0, y - p.y0) < TAP_MOVE;
@@ -282,7 +285,7 @@ export class Desktop {
     else if (p.mode === 'icondrag') this.endIconDrag(p, x, y);
     else if (p.mode === 'drag') {
       p.win.el.classList.remove('grabbed');
-      if (p.moved) this.maybeThrow(p); else if (quick && p.onTitle) this.tapTitle(p.win, t);
+      if (p.moved) this.maybeThrow(p, vel); else if (quick && p.onTitle) this.tapTitle(p.win, t);
     } else if (p.mode === 'scale') this.endScale(p.session, id);
     else if (p.mode === 'empty' && quick) { this.selected = null; this.renderIcons(); }
     else if (p.mode === 'slider') this.onAction('settings-done');
@@ -367,10 +370,10 @@ export class Desktop {
   }
 
   // ----- throwing -----
-  maybeThrow(p) {
-    const a = p.hist[0], b = p.hist[p.hist.length - 1], dt = (b.t - a.t) / 1000;
-    if (dt <= 0.02) return;
-    let vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;
+  maybeThrow(p, vel) {
+    let vx, vy;
+    if (vel) ({ x: vx, y: vy } = vel);
+    else { const a = p.hist[0], b = p.hist[p.hist.length - 1], dt = (b.t - a.t) / 1000; if (dt <= 0.02) return; vx = (b.x - a.x) / dt; vy = (b.y - a.y) / dt; }
     if (Math.hypot(vx, vy) < THROW_SPEED) return;
     const w = p.win; let last = performance.now();
     w.el.classList.add('flying'); this.log(`throw ${w.title} at ${Math.round(Math.hypot(vx, vy))} px/s`);

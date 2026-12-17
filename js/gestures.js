@@ -7,13 +7,19 @@
 //   gesture hold    = while the hand's shape changes fast (fingers closing/opening), the cursor stays where it
 //                     was just before; it lets go when the shape settles or the whole hand really moves
 //                     (more than `holdBreak` px). Any leftover gap then closes gradually as the hand moves.
-//   pinch           = thumb–index distance / palm length, with hysteresis (on below `pinchOn`, off above `pinchOff`)
+//   pinch           = thumb–index distance / palm length. Starts below `pinchOn`; once locked, it only ends when the
+//                     fingers are clearly open again (above `pinchOff`) for `releaseFrames` frames in a row:
+//                     everything in between still counts as pinching.
+//   facing          = how squarely the palm (or back of the hand) faces the camera; side-on hands are ignored.
 //   pose            = pinch | palm | fist | point | victory | other (from which fingers are extended)
 // Events: down / up (pinch start / end), swipe (fast open-palm flick), fist (fist held), scroll (victory sign moved).
 
 export const DEFAULTS = {
   pinchOn: 0.30,       // thumb–index distance in palm lengths that starts a pinch
-  pinchOff: 0.45,      // ...and that ends it (hysteresis stops flicker)
+  pinchOff: 0.6,       // ...and the gap needed to end it: well open, so a loosening grip doesn't drop things
+  releaseFrames: 3,    // frames in a row the fingers must be open before the pinch ends (~0.1 s)
+  minFacing: 0.45,     // palm facing the camera: 1 = square on, 0 = side-on. Below this a new hand is ignored
+  keepFacing: 0.25,    // ...a hand already tracked (or holding a pinch) is only dropped below this
   margin: 0.12,        // part of the camera picture on each side that is outside the screen (smaller = more hand travel)
   smoothing: 1.2,      // One Euro filter min cutoff (Hz): lower = steadier but laggier
   beta: 0.008,         // One Euro speed coefficient: higher = less lag on fast moves
@@ -25,6 +31,7 @@ export const DEFAULTS = {
   dragCatchUpPx: 70,   // ...and after a hold that ended because the hand really moved (a drag): catch up fast
   lostGraceMs: 250,    // a hand that disappears this briefly keeps its grab
   poseFrames: 4,       // frames a pose must hold before it counts
+  poseExitFrames: 7,   // frames needed to leave a recognised pose (palm, fist, ...): poses are sticky
   swipeMs: 400, swipeDist: 0.28, swipeCooldownMs: 900,
   fistHoldMs: 700,
   releaseLookbackMs: 60, // on release, use where the pinch was a moment ago (opening fingers drags the point)
@@ -41,6 +48,17 @@ export class OneEuro {
     const dx = this.dx.f((x - this.prev) / dt, OneEuro.alpha(this.dCutoff, dt)); this.prev = x;
     return this.x.f(x, OneEuro.alpha(this.minCutoff + this.beta * Math.abs(dx), dt));
   }
+}
+
+// How squarely the palm faces the camera: |z| of the palm's normal (wrist→index knuckle × wrist→pinky knuckle),
+// from 3D landmarks. 1 = palm (or back of hand) square to the camera, 0 = edge-on.
+export function facingOf(hand) {
+  const p = hand.wl && hand.wl.length === 21 ? hand.wl : hand.lm;
+  const a = { x: p[5].x - p[0].x, y: p[5].y - p[0].y, z: (p[5].z || 0) - (p[0].z || 0) };
+  const b = { x: p[17].x - p[0].x, y: p[17].y - p[0].y, z: (p[17].z || 0) - (p[0].z || 0) };
+  const n = { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
+  const len = Math.hypot(n.x, n.y, n.z);
+  return len ? Math.abs(n.z) / len : 0;
 }
 
 // Palm centre: wrist + the four knuckles. Stays put while fingers curl.
@@ -97,6 +115,10 @@ export class GestureEngine {
       const w = hand.lm[0];
       let best = null, bd = 0.3;
       for (const tr of unmatched) { const d = Math.hypot(tr.wx - w.x, tr.wy - w.y); if (d < bd) { bd = d; best = tr; } }
+      // Side-on hands don't count: treated as if no hand were there (a held grab survives briefly, as when lost).
+      hand.facing = facingOf(hand);
+      hand.ignored = hand.facing < (best && best.visible ? o.keepFacing : o.minFacing);
+      if (hand.ignored) continue;
       if (!best) best = this.newTrack(t);
       unmatched.delete(best);
       this.step(best, hand, t, events);
@@ -108,7 +130,7 @@ export class GestureEngine {
         this.tracks.splice(this.tracks.indexOf(tr), 1);
       }
     }
-    const cursors = this.tracks.map(tr => ({ id: tr.id, x: tr.x, y: tr.y, down: tr.down, pose: tr.pose, pinch: tr.pinchStrength, visible: tr.visible, handedness: tr.handedness, wx: tr.wx, wy: tr.wy, held: !!tr.hold }));
+    const cursors = this.tracks.map(tr => ({ id: tr.id, x: tr.x, y: tr.y, down: tr.down, pose: tr.pose, pinch: tr.pinchStrength, visible: tr.visible, handedness: tr.handedness, wx: tr.wx, wy: tr.wy, held: !!tr.hold, facing: tr.facing }));
     return { cursors, events };
   }
 
@@ -118,6 +140,15 @@ export class GestureEngine {
       fx: new OneEuro(this.opts.smoothing, this.opts.beta), fy: new OneEuro(this.opts.smoothing, this.opts.beta), visible: true, prevPose: null, prevY: 0,
       sx: null, sy: null, offX: 0, offY: 0, hold: null, shapeSpeed: 0, prevShape: null, prevT: t, out: [] };
     this.tracks.push(tr); return tr;
+  }
+
+  // How fast the hand itself moves (px/s over the last ~120 ms), ignoring the gesture hold: used for throwing,
+  // because letting go (fingers opening) holds the cursor still right when the throw happens.
+  handVelocity(tr, t) {
+    const pts = tr.out.filter(h => h.t >= t - 120);
+    if (pts.length < 2) return { x: 0, y: 0 };
+    const a = pts[0], b = pts[pts.length - 1], dt = Math.max(0.016, (b.t - a.t) / 1000);
+    return { x: (b.sx - a.sx) / dt, y: (b.sy - a.sy) / dt };
   }
 
   // Cursor position: filter → soft dead zone → gesture hold / catch-up offset.
@@ -159,7 +190,7 @@ export class GestureEngine {
 
   step(tr, hand, t, events) {
     const o = this.opts, lm = hand.lm;
-    tr.seen = t; tr.visible = true; tr.wx = lm[0].x; tr.wy = lm[0].y; tr.handedness = hand.handedness;
+    tr.seen = t; tr.visible = true; tr.wx = lm[0].x; tr.wy = lm[0].y; tr.handedness = hand.handedness; tr.facing = hand.facing;
     const s = handShape(hand);
     this.position(tr, palmCentre(lm), s, t);
     tr.hist.push({ t, x: tr.x, y: tr.y }); while (tr.hist.length && t - tr.hist[0].t > 300) tr.hist.shift();
@@ -170,16 +201,23 @@ export class GestureEngine {
     if (!tr.down && s.pinchDist < o.pinchOn && indexOut) {
       tr.down = true; tr.pose = 'pinch'; tr.cand = null;
       events.push({ type: 'down', id: tr.id, x: tr.x, y: tr.y });
-    } else if (tr.down && s.pinchDist > o.pinchOff) {
-      tr.down = false;
-      const back = tr.hist.find(h => h.t >= t - o.releaseLookbackMs) || tr.hist[tr.hist.length - 1];
-      events.push({ type: 'up', id: tr.id, x: back.x, y: back.y });
+    } else if (tr.down) {
+      if (s.pinchDist > o.pinchOff) {
+        tr.openSince ??= t; tr.openN = (tr.openN || 0) + 1;
+        if (tr.openN >= o.releaseFrames) {
+          tr.down = false;
+          const at = tr.openSince - o.releaseLookbackMs; // where the hand was when the fingers started opening
+          const back = tr.hist.find(h => h.t >= at) || tr.hist[tr.hist.length - 1];
+          events.push({ type: 'up', id: tr.id, x: back.x, y: back.y, v: this.handVelocity(tr, t) });
+          tr.openSince = null; tr.openN = 0;
+        }
+      } else { tr.openSince = null; tr.openN = 0; } // not clearly open: still pinching
     }
 
     // Pose, debounced.
     const raw = poseOf(s, tr.down);
     if (raw === 'pinch' || raw === tr.pose) { tr.pose = raw; tr.cand = null; }
-    else if (raw === tr.cand) { if (++tr.candN >= o.poseFrames) { tr.pose = raw; tr.cand = null; } }
+    else if (raw === tr.cand) { if (++tr.candN >= (tr.pose === 'other' || tr.pose === 'pinch' ? o.poseFrames : o.poseExitFrames)) { tr.pose = raw; tr.cand = null; } }
     else { tr.cand = raw; tr.candN = 1; }
 
     // Open palm flicked sideways → swipe.

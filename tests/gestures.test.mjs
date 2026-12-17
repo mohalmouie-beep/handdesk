@@ -30,10 +30,38 @@ test('cursor lands where the hand points (mirrored mapping)', () => {
 });
 
 test('pinch → down, release → up, with hysteresis', () => {
-  const p = [0, 0.3, 0.6, 0.8, 0.95, 1, 1, 0.8, 0.7, 0.75, 0.5, 0.2, 0];
+  const p = [0, 0.3, 0.6, 0.8, 0.95, 1, 1, 0.8, 0.7, 0.75, 0.5, 0.2, 0, 0, 0];
   const { events } = run(p.map(k => [makeHand({ pinch: k })]));
   const types = events.map(e => e.type);
   assert.deepEqual(types, ['down', 'up'], types.join());
+});
+
+test('a loosening grip is still a pinch: only a clearly open hand ends it', () => {
+  // grip relaxes to a gap of ~0.6 palm lengths (half open) for a while, and one noisy fully-open frame
+  const p = [0, 0, 1, 1, 1, ...Array(12).fill(0.45), 1, 0, 1, 1, ...Array(5).fill(0.5)];
+  const { events } = run(p.map(k => [makeHand({ pose: 'point', pinch: k })]));
+  assert.deepEqual(events.map(e => e.type), ['down']);
+  const { events: e2 } = run([...p, 0, 0, 0].map(k => [makeHand({ pose: 'point', pinch: k })]));
+  assert.deepEqual(e2.map(e => e.type), ['down', 'up']);
+});
+
+test('poses are sticky: a few odd frames do not change a held fist', () => {
+  const frames = [...repeat(20, () => 'fist'), 'palm', 'palm', 'palm', 'fist', 'palm', 'palm', ...repeat(5, () => 'fist')];
+  const g = new GestureEngine(); g.setSize(1000, 600); const poses = [];
+  frames.forEach((pose, i) => poses.push(g.update([makeHand({ pose })], i * 33).cursors[0].pose));
+  assert.ok(poses.slice(10).every(p => p === 'fist'), poses.join());
+});
+
+test('side-on hands are ignored; a hand turned 30° still counts', () => {
+  assert.equal(run(repeat(10, () => [makeHand({ turn: 1.35 })])).cursors.length, 0);   // ~77°: edge-on
+  assert.equal(run(repeat(10, () => [makeHand({ turn: 0.52 })])).cursors.length, 1);   // 30°
+});
+
+test('a pinching hand may twist (60°) without dropping; turning fully side-on drops it', () => {
+  const twist = run([...repeat(5, () => [makeHand({ pinch: 1, pose: 'point' })]), ...repeat(10, () => [makeHand({ pinch: 1, pose: 'point', turn: 1.05 })])]);
+  assert.deepEqual(twist.events.map(e => e.type), ['down']);
+  const side = run([...repeat(5, () => [makeHand({ pinch: 1, pose: 'point' })]), ...repeat(15, () => [makeHand({ pinch: 1, pose: 'point', turn: 1.45 })])]);
+  assert.deepEqual(side.events.map(e => e.type), ['down', 'up']);
 });
 
 test('a fist is not a pinch, and holding it fires one fist event', () => {

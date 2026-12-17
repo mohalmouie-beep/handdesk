@@ -10,13 +10,14 @@ const $ = id => document.getElementById(id);
 const SETTINGS = [
   { key: 'margin', label: 'Reach (camera border ignored)', min: 0, max: 0.3, step: 0.01, value: DEFAULTS.margin, help: 'Higher = small hand moves cover the whole screen' },
   { key: 'pinchOn', label: 'Pinch: closes below', min: 0.1, max: 0.6, step: 0.01, value: DEFAULTS.pinchOn, help: 'Thumb–index gap, in palm lengths' },
-  { key: 'pinchOff', label: 'Pinch: opens above', min: 0.2, max: 0.9, step: 0.01, value: DEFAULTS.pinchOff, help: 'Keep above the closing value' },
+  { key: 'pinchOff', label: 'Pinch: ends only when open above', min: 0.3, max: 1, step: 0.01, value: DEFAULTS.pinchOff, help: 'Higher = a held pinch is harder to drop by accident' },
+  { key: 'minFacing', label: 'Ignore hands turned side-on (facing below)', min: 0, max: 0.9, step: 0.05, value: DEFAULTS.minFacing, help: '1 = palm square to the camera, 0 = edge-on' },
   { key: 'smoothing', label: 'Steadiness (filter cutoff)', min: 0.1, max: 3, step: 0.1, value: DEFAULTS.smoothing, help: 'Lower = steadier but more lag' },
   { key: 'deadzone', label: 'Ignore tremor below (px)', min: 0, max: 8, step: 0.5, value: DEFAULTS.deadzone, help: 'Tiny movements under this do not move the cursor' },
   { key: 'holdShape', label: 'Hold cursor when fingers move faster than', min: 0.5, max: 8, step: 0.1, value: DEFAULTS.holdShape, help: 'Lower = holds more readily while you pinch or make a fist' },
   { key: 'holdBreak', label: 'Hand movement that ends the hold (px)', min: 10, max: 150, step: 5, value: DEFAULTS.holdBreak, help: 'Higher = steadier gestures, but drags start later' },
 ];
-try { const saved = JSON.parse(localStorage.getItem('handdesk-settings-v2') || '{}'); for (const s of SETTINGS) if (saved[s.key] != null) s.value = saved[s.key]; } catch {}
+try { const saved = JSON.parse(localStorage.getItem('handdesk-settings-v3') || '{}'); for (const s of SETTINGS) if (saved[s.key] != null) s.value = saved[s.key]; } catch {}
 
 const engine = new GestureEngine(Object.fromEntries(SETTINGS.map(s => [s.key, s.value])));
 const video = $('video'), source = new HandSource(video);
@@ -32,7 +33,7 @@ const desktop = new Desktop($('desktop'), {
     if (name === 'camera') { if (source.running) desktop.openCamera(); else startCamera(); }
     else if (name === 'camera-stop') stopCamera();
     else if (name === 'hud') $('hud').classList.toggle('open');
-    else if (name === 'setting') { engine.set({ [s.key]: s.value }); localStorage.setItem('handdesk-settings-v2', JSON.stringify(Object.fromEntries(SETTINGS.map(z => [z.key, z.value])))); }
+    else if (name === 'setting') { engine.set({ [s.key]: s.value }); localStorage.setItem('handdesk-settings-v3', JSON.stringify(Object.fromEntries(SETTINGS.map(z => [z.key, z.value])))); }
   },
 });
 
@@ -62,7 +63,7 @@ function handle(hands, t) {
   for (const e of events) if (e.type === 'down') desktop.pointerDown(e.id, e.x, e.y, t);
   for (const c of cursors) if (c.down) desktop.pointerMove(c.id, c.x, c.y, t);
   for (const e of events) {
-    if (e.type === 'up') desktop.pointerUp(e.id, e.x, e.y, t);
+    if (e.type === 'up') desktop.pointerUp(e.id, e.x, e.y, t, e.v);
     else if (e.type !== 'down') { desktop.gesture(e); if (e.type !== 'scroll') log(`hand ${e.id}: ${e.type}${e.dir ? ' ' + e.dir : ''}`); }
   }
   handCursors = cursors;

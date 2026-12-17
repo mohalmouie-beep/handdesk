@@ -120,7 +120,16 @@ export function drawCameraView(canvas, video, hands, cursors, { margin, colors, 
   for (const hd of hands || []) {
     const w = hd.lm[0];
     let cur = null, bd = Infinity; // which tracked hand this is (for its colour, pose and pinch)
-    for (const c of cursors || []) { if (c.wx == null) continue; const d = Math.hypot(c.wx - w.x, c.wy - w.y); if (d < bd) { bd = d; cur = c; } }
+    if (!hd.ignored) for (const c of cursors || []) { if (c.wx == null) continue; const d = Math.hypot(c.wx - w.x, c.wy - w.y); if (d < bd) { bd = d; cur = c; } }
+    if (hd.ignored) { // side-on: drawn grey, not used
+      ctx.strokeStyle = 'rgba(160,160,160,.7)'; ctx.lineWidth = lw; ctx.setLineDash([5, 4]); ctx.beginPath();
+      for (const [a, b] of BONES) { ctx.moveTo(X(hd.lm[a].x), Y(hd.lm[a].y)); ctx.lineTo(X(hd.lm[b].x), Y(hd.lm[b].y)); }
+      ctx.stroke(); ctx.setLineDash([]);
+      const label = `side-on (facing ${Math.round(hd.facing * 100)}%): ignored`, tw = ctx.measureText(label).width, lx = X(w.x), ly = Math.min(oy + dh - 6, Y(w.y) + fs * 1.6);
+      ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(lx - tw / 2 - 6, ly - fs - 2, tw + 12, fs + 8);
+      ctx.fillStyle = '#bbb'; ctx.textAlign = 'center'; ctx.fillText(label, lx, ly + 1); ctx.textAlign = 'start';
+      continue;
+    }
     const col = cur ? colors[(cur.id - 1) % colors.length] : '#fff';
     ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
     for (const [a, b] of BONES) { ctx.moveTo(X(hd.lm[a].x), Y(hd.lm[a].y)); ctx.lineTo(X(hd.lm[b].x), Y(hd.lm[b].y)); }
@@ -136,13 +145,13 @@ export function drawCameraView(canvas, video, hands, cursors, { margin, colors, 
     ctx.beginPath(); ctx.arc(X(pc.x), Y(pc.y), lw * 3, 0, 7); ctx.fill(); ctx.stroke();
     if (cur?.held) { ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(X(pc.x), Y(pc.y), lw * 7, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
     if (cur) {
-      const label = `hand ${cur.id} · ${cur.down ? 'PINCH' : cur.pose} · ${Math.round(cur.pinch * 100)}%${cur.held ? ' · held' : ''}`;
+      const label = `hand ${cur.id} · ${cur.down ? 'PINCH' : cur.pose} · ${Math.round(cur.pinch * 100)}%${cur.held ? ' · held' : ''} · facing ${Math.round((cur.facing ?? 1) * 100)}%`;
       const lx = X(w.x), ly = Math.min(oy + dh - 6, Y(w.y) + fs * 1.6), tw = ctx.measureText(label).width;
       ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(lx - tw / 2 - 6, ly - fs - 2, tw + 12, fs + 8);
       ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.fillText(label, lx, ly + 1); ctx.textAlign = 'start';
     }
   }
-  if (!(hands || []).length && video.readyState >= 2) {
+  if (!(hands || []).some(h => !h.ignored) && video.readyState >= 2) {
     ctx.font = `600 ${fs * 1.2}px system-ui`; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.textAlign = 'center';
     ctx.fillText('Raise a hand, palm toward the camera', W / 2, oy + dh / 2); ctx.textAlign = 'start';
   }

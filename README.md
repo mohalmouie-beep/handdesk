@@ -9,6 +9,8 @@ An experiment in controlling a computer with hand gestures. It shows a mock desk
 | Gesture | Meaning |
 |---|---|
 | Hand in view | The cursor follows the middle of your palm. Its ring fills as you close the pinch. While your fingers close or open (pinch, fist), it holds still (dashed ring), so a gesture acts where you started it |
+| Hand turned side-on to the camera | Ignored, as if there were no hand (shown greyed in the camera view) |
+| Pinch held | Stays a pinch until your fingers are clearly open again for ~0.1 s; a loosening grip doesn't drop what you hold |
 | Quick pinch and release | Tap: select a file, press a button |
 | Two taps | Open a file or folder. On a title bar: maximise |
 | Pinch, hold and move | Grab: move windows and files |
