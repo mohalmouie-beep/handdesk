@@ -1,1 +1,48 @@
-# handdesk
+# HandDesk
+
+An experiment in controlling a computer with hand gestures. It shows a mock desktop with files, folders, a trash and windows, and you drive it with your hands through the webcam. Hand tracking (MediaPipe Hand Landmarker, up to two hands) runs in the browser, and the video never leaves your device.
+
+**Live:** https://mohalmouie-beep.github.io/handdesk/ (Chrome, Edge or Safari, with a webcam)
+
+## Gestures
+
+| Gesture | Meaning |
+|---|---|
+| Hand in view | A cursor sits between your thumb and index finger. Its ring fills as you close the pinch |
+| Quick pinch and release | Tap: select a file, press a button |
+| Two taps | Open a file or folder. On a title bar: maximise |
+| Pinch, hold and move | Grab: move windows and files |
+| Let go of a file over a folder or the Trash | Move it there |
+| Both hands pinch one window | Scale it. On pictures, turning your hands also rotates it |
+| Let go of a window while moving fast | Throw it. Off screen = closed |
+| ✌ moved up or down | Scroll the window under it |
+| Open palm flicked left or right | Switch between desktop 1 and 2 |
+| Fist held for a moment | Show the desktop, or bring the windows back |
+
+The mouse works too: click = tap, drag = grab, wheel = scale, Shift+click = pin a second "hand" (to try two-handed scaling), ←/→ = swipe, F = fist.
+
+**Tuning** (top bar) changes the reach, the pinch thresholds and the smoothing. **Inspector** shows the camera with the hand skeletons, the pose of each hand, how closed each pinch is, and a log of every recognised gesture.
+
+## How it works
+
+- `js/gestures.js`: the gesture engine (pure, no DOM). It keeps the same id for each hand from frame to frame, smooths the cursor with a One Euro filter, and detects pinches with hysteresis: the thumb–index gap is measured in palm lengths with 3D world landmarks, so it does not depend on how far the hand is. It also classifies poses (palm, fist, point, victory) from which fingers are extended, and produces `down`/`up`/`swipe`/`fist`/`scroll` events.
+- `js/desktop.js`: the mock desktop and **what each gesture means**. Every hand (or the mouse) is a pointer with down/move/up, so new meanings go here.
+- `js/hands.js`: the camera and the MediaPipe Hand Landmarker.
+- `js/synth.js`: synthetic hands in MediaPipe's format, for tests and for trying ideas without a camera. In the browser console: `handdesk.sim([{ x: .3, y: .5, pinch: 1 }, { x: .7, y: .5, pose: 'palm' }])`, then `handdesk.sim(null)`.
+- `js/main.js`: the wiring, the mouse fallback and the inspector.
+
+## Run locally
+
+```bash
+bash scripts/fetch-vendor.sh     # MediaPipe files (not stored in git)
+python3 -m http.server 8000      # then open http://localhost:8000
+```
+
+Tests:
+
+```bash
+node tests/gestures.test.mjs                       # gesture engine on synthetic hands
+npm i -D playwright && node tests/e2e.mjs http://localhost:8000/   # whole page, driven by synthetic hands
+```
+
+Every push to `main` publishes to GitHub Pages (`.github/workflows/pages.yml`).

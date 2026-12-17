@@ -1,0 +1,5 @@
+lib/
+wasm/
+models/
+node_modules/
+*.png

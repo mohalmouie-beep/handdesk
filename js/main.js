@@ -1,0 +1,139 @@
+// Wiring: camera hands → gesture engine → desktop pointers; mouse as a fallback "hand"; inspector HUD.
+import { GestureEngine, DEFAULTS } from './gestures.js';
+import { HandSource, drawPreview } from './hands.js';
+import { Desktop } from './desktop.js';
+import { makeHand } from './synth.js';
+
+const COLORS = ['#4fd1ff', '#ffb347', '#b88bff', '#7dff9a'];
+const $ = id => document.getElementById(id);
+
+const SETTINGS = [
+  { key: 'margin', label: 'Reach (camera border ignored)', min: 0, max: 0.3, step: 0.01, value: DEFAULTS.margin, help: 'Higher = small hand moves cover the whole screen' },
+  { key: 'pinchOn', label: 'Pinch: closes below', min: 0.1, max: 0.6, step: 0.01, value: DEFAULTS.pinchOn, help: 'Thumb–index gap, in palm lengths' },
+  { key: 'pinchOff', label: 'Pinch: opens above', min: 0.2, max: 0.9, step: 0.01, value: DEFAULTS.pinchOff, help: 'Keep above the closing value' },
+  { key: 'smoothing', label: 'Steadiness (filter cutoff)', min: 0.2, max: 4, step: 0.1, value: DEFAULTS.smoothing, help: 'Lower = steadier, more lag' },
+];
+try { const saved = JSON.parse(localStorage.getItem('handdesk-settings') || '{}'); for (const s of SETTINGS) if (saved[s.key] != null) s.value = saved[s.key]; } catch {}
+
+const engine = new GestureEngine(Object.fromEntries(SETTINGS.map(s => [s.key, s.value])));
+const video = $('video'), source = new HandSource(video);
+const logEl = $('log');
+function log(msg) {
+  const li = document.createElement('li'); li.textContent = `${(performance.now() / 1000).toFixed(1)}s  ${msg}`;
+  logEl.prepend(li); while (logEl.children.length > 40) logEl.lastChild.remove();
+}
+
+const desktop = new Desktop($('desktop'), {
+  settings: SETTINGS, onLog: log,
+  onAction(name, s) {
+    if (name === 'camera') toggleCamera();
+    else if (name === 'hud') $('hud').classList.toggle('open');
+    else if (name === 'setting') { engine.set({ [s.key]: s.value }); localStorage.setItem('handdesk-settings', JSON.stringify(Object.fromEntries(SETTINGS.map(z => [z.key, z.value])))); }
+  },
+});
+
+// ---------- cursors ----------
+const cursorEls = new Map();
+function drawCursors(cursors) {
+  const seen = new Set();
+  for (const c of cursors) {
+    seen.add(c.id);
+    let el = cursorEls.get(c.id);
+    if (!el) { el = document.createElement('div'); el.className = 'cursor'; el.innerHTML = '<i></i><b></b>'; $('cursors').append(el); cursorEls.set(c.id, el); }
+    const color = c.id === 'mouse' ? '#fff' : COLORS[(c.id - 1) % COLORS.length];
+    el.style.setProperty('--c', color);
+    el.style.transform = `translate(${c.x}px, ${c.y}px)`;
+    el.style.setProperty('--p', c.down ? 1 : (c.pinch || 0));
+    el.className = `cursor pose-${c.pose || 'other'}${c.down ? ' down' : ''}${c.visible === false ? ' lost' : ''}${c.id === 'mouse' || c.id === 'pin' ? ' mouse' : ''}`;
+    el.querySelector('b').textContent = c.id === 'pin' ? 'pinned' : c.id === 'mouse' ? '' : ({ pinch: '✊ grab', palm: '🖐', fist: '✊', point: '☝', victory: '✌', other: '' }[c.pose] || '');
+  }
+  for (const [id, el] of cursorEls) if (!seen.has(id)) { el.remove(); cursorEls.delete(id); }
+}
+
+// ---------- hands loop ----------
+let handCursors = [], lastHands = null, simHands = null, fps = 0, lastFrameT = 0;
+function handle(hands, t) {
+  lastHands = hands;
+  const { cursors, events } = engine.update(hands, t);
+  for (const e of events) if (e.type === 'down') desktop.pointerDown(e.id, e.x, e.y, t);
+  for (const c of cursors) if (c.down) desktop.pointerMove(c.id, c.x, c.y, t);
+  for (const e of events) {
+    if (e.type === 'up') desktop.pointerUp(e.id, e.x, e.y, t);
+    else if (e.type !== 'down') { desktop.gesture(e); if (e.type !== 'scroll') log(`hand ${e.id}: ${e.type}${e.dir ? ' ' + e.dir : ''}`); }
+  }
+  handCursors = cursors;
+}
+function frame(now) {
+  engine.setSize(innerWidth, innerHeight);
+  // Without camera or simulator, report "no hands" so held grabs and poses expire.
+  const hands = simHands ? simHands() : source.running ? source.detect(now) : engine.tracks.length ? [] : null;
+  if (hands) { handle(hands, now); fps = fps * 0.9 + 0.1 * (1000 / Math.max(1, now - lastFrameT)); lastFrameT = now; }
+  const all = [...handCursors, ...extraCursors()];
+  drawCursors(all);
+  desktop.updateHover(all);
+  if ($('hud').classList.contains('open')) {
+    $('preview').style.display = source.running ? '' : 'none';
+    if (source.running) drawPreview($('preview'), video, lastHands, COLORS);
+    $('hands').innerHTML = handCursors.length ? handCursors.map(c => `<div style="color:${COLORS[(c.id - 1) % 4]}">hand ${c.id} · ${c.pose}${c.down ? ' (held)' : ''} <span class="bar"><span style="width:${(c.pinch * 100) | 0}%"></span></span></div>`).join('') : '<div class="dim">no hands seen</div>';
+    $('fps').textContent = source.running ? `${fps.toFixed(0)} fps` : simHands ? 'simulated' : 'camera off';
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- camera on/off ----------
+async function toggleCamera() {
+  if (source.running) { source.stop(); handCursors.forEach(c => c.down && desktop.pointerUp(c.id)); handCursors = []; engine.tracks = []; setCamUI(); return; }
+  $('status').textContent = ''; $('status').classList.add('show');
+  try { await source.start(s => { $('status').textContent = s; }); $('status').classList.remove('show'); $('hud').classList.add('open'); desktop.toast('Camera on: raise a hand'); }
+  catch (e) { $('status').textContent = e.message; setTimeout(() => $('status').classList.remove('show'), 6000); }
+  setCamUI();
+}
+function setCamUI() { document.getElementById('cam-btn').textContent = source.running ? '📷 Camera off' : '📷 Camera'; $('start').classList.toggle('hidden', true); }
+$('start-cam').onclick = toggleCamera;
+$('start-mouse').onclick = () => $('start').classList.add('hidden');
+
+// ---------- mouse fallback: the mouse is one more "hand" ----------
+let mouse = null, pin = null;
+function extraCursors() { return [mouse, pin].filter(Boolean); }
+const desk = $('desktop');
+desk.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return; e.preventDefault();
+  if (e.shiftKey) { // Shift+click pins a second "hand" (pinched) there; Shift+click again lifts it
+    if (pin) { desktop.pointerUp('pin'); pin = null; }
+    else { pin = { id: 'pin', x: e.clientX, y: e.clientY, down: true, pose: 'pinch' }; desktop.pointerDown('pin', e.clientX, e.clientY); }
+    return;
+  }
+  mouse = { id: 'mouse', x: e.clientX, y: e.clientY, down: true, pose: 'pinch' };
+  desk.setPointerCapture(e.pointerId); desktop.pointerDown('mouse', e.clientX, e.clientY);
+});
+desk.addEventListener('pointermove', e => {
+  mouse = { id: 'mouse', x: e.clientX, y: e.clientY, down: !!(mouse && mouse.down), pose: mouse?.down ? 'pinch' : 'point' };
+  if (mouse.down) desktop.pointerMove('mouse', e.clientX, e.clientY);
+});
+desk.addEventListener('pointerup', e => { if (mouse?.down) { mouse.down = false; desktop.pointerUp('mouse', e.clientX, e.clientY); } });
+desk.addEventListener('pointerleave', () => { if (mouse && !mouse.down) mouse = null; });
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') desktop.gesture({ type: 'swipe', dir: 'right' });
+  if (e.key === 'ArrowRight') desktop.gesture({ type: 'swipe', dir: 'left' });
+  if (e.key === 'f' || e.key === 'F') desktop.gesture({ type: 'fist' });
+  if (e.key === 'Escape' && pin) { desktop.pointerUp('pin'); pin = null; }
+});
+desk.addEventListener('wheel', e => {
+  const w = desktop.winOf(document.elementFromPoint(e.clientX, e.clientY)); if (!w || e.target.closest('.body') && !e.ctrlKey && w.kind === 'text') return;
+  e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+  w.w = Math.max(220, w.w * k); w.h = Math.max(140, w.h * k); w.x = cx - w.w / 2; w.y = cy - w.h / 2; desktop.applyWin(w);
+}, { passive: false });
+
+// ---------- simulator hook (tests, and for trying gesture ideas from the console) ----------
+// handdesk.sim([{ x: .3, y: .5, pinch: 1 }, { x: .7, y: .5, pose: 'palm' }])  → synthetic hands until sim(null)
+window.handdesk = {
+  desktop, engine,
+  // specs: array of hand specs, or a function (ms since start) → array, for moving hands.
+  sim(specs) {
+    if (!specs) { simHands = null; return; }
+    const toHands = list => list.map(s => makeHand({ ...s, margin: engine.opts.margin }));
+    if (typeof specs === 'function') { const t0 = performance.now(); simHands = () => toHands(specs(performance.now() - t0)); }
+    else { const hands = toHands(specs); simHands = () => hands; }
+  },
+};

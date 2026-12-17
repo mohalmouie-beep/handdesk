@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HandDesk: a desktop you drive with your hands</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="desktop"></div>
+<div id="cursors"></div>
+
+<aside id="hud">
+  <div class="hud-head"><b>Inspector</b> <span id="fps" class="dim"></span></div>
+  <canvas id="preview" width="320" height="180"></canvas>
+  <div id="hands"></div>
+  <ol id="log"></ol>
+</aside>
+
+<div id="start">
+  <div class="card">
+    <h1>✋ HandDesk</h1>
+    <p>A mock desktop you control with hand gestures through your webcam. Tracking runs in your browser; video never leaves your device.</p>
+    <ul>
+      <li><b>Pinch</b> thumb + index = grab. Quick pinch = tap, two taps = open.</li>
+      <li><b>Both hands</b> pinching a window = stretch / shrink it (twist to rotate pictures).</li>
+      <li><b>Throw</b> a window off screen to close it. <b>✌</b> up/down scrolls.</li>
+      <li><b>Flick an open palm</b> sideways = switch desktop. <b>Fist</b> = show desktop.</li>
+    </ul>
+    <p class="dim">Best: sit about an arm's length away, hand at chest height, palm toward the camera, good light.</p>
+    <div class="row"><button id="start-cam">📷 Start camera</button><button id="start-mouse" class="ghost">Use the mouse</button></div>
+  </div>
+</div>
+<div id="status"></div>
+<video id="video" playsinline muted></video>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
