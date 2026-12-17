@@ -130,9 +130,13 @@ export function drawCameraView(canvas, video, hands, cursors, { margin, colors, 
     const t = hd.lm[4], i = hd.lm[8], down = cur?.down;
     ctx.strokeStyle = down ? '#7dff9a' : `rgba(255,255,255,${0.3 + 0.6 * (cur?.pinch || 0)})`; ctx.lineWidth = lw * (down ? 2.2 : 1.2);
     ctx.beginPath(); ctx.moveTo(X(t.x), Y(t.y)); ctx.lineTo(X(i.x), Y(i.y)); ctx.stroke();
-    ctx.fillStyle = down ? '#7dff9a' : '#fff'; ctx.beginPath(); ctx.arc(X((t.x + i.x) / 2), Y((t.y + i.y) / 2), lw * 2.4, 0, 7); ctx.fill();
+    // the cursor follows this point (palm centre); dashed ring = held still while a gesture starts
+    const pc = [0, 5, 9, 13, 17].reduce((a, j) => ({ x: a.x + hd.lm[j].x / 5, y: a.y + hd.lm[j].y / 5 }), { x: 0, y: 0 });
+    ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.arc(X(pc.x), Y(pc.y), lw * 3, 0, 7); ctx.fill(); ctx.stroke();
+    if (cur?.held) { ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(X(pc.x), Y(pc.y), lw * 7, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
     if (cur) {
-      const label = `hand ${cur.id} · ${cur.down ? 'PINCH' : cur.pose} · ${Math.round(cur.pinch * 100)}%`;
+      const label = `hand ${cur.id} · ${cur.down ? 'PINCH' : cur.pose} · ${Math.round(cur.pinch * 100)}%${cur.held ? ' · held' : ''}`;
       const lx = X(w.x), ly = Math.min(oy + dh - 6, Y(w.y) + fs * 1.6), tw = ctx.measureText(label).width;
       ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(lx - tw / 2 - 6, ly - fs - 2, tw + 12, fs + 8);
       ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.fillText(label, lx, ly + 1); ctx.textAlign = 'start';

@@ -2,7 +2,11 @@
 // and gesture events. Pure: no DOM, no camera. Tested in tests/gestures.test.mjs.
 //
 // Per hand, each frame:
-//   cursor position = midpoint of thumb tip (4) and index tip (8), mirrored, mapped to the screen
+//   cursor position = palm centre (wrist + four knuckles), mirrored, mapped to the screen. Fingers curling
+//                     into a pinch or a fist barely move this point, unlike the fingertips.
+//   gesture hold    = while the hand's shape changes fast (fingers closing/opening), the cursor stays where it
+//                     was just before; it lets go when the shape settles or the whole hand really moves
+//                     (more than `holdBreak` px). Any leftover gap then closes gradually as the hand moves.
 //   pinch           = thumb–index distance / palm length, with hysteresis (on below `pinchOn`, off above `pinchOff`)
 //   pose            = pinch | palm | fist | point | victory | other (from which fingers are extended)
 // Events: down / up (pinch start / end), swipe (fast open-palm flick), fist (fist held), scroll (victory sign moved).
@@ -11,7 +15,14 @@ export const DEFAULTS = {
   pinchOn: 0.30,       // thumb–index distance in palm lengths that starts a pinch
   pinchOff: 0.45,      // ...and that ends it (hysteresis stops flicker)
   margin: 0.12,        // part of the camera picture on each side that is outside the screen (smaller = more hand travel)
-  smoothing: 1.0,      // One Euro filter min cutoff (Hz): lower = smoother but laggier
+  smoothing: 1.2,      // One Euro filter min cutoff (Hz): lower = steadier but laggier
+  beta: 0.008,         // One Euro speed coefficient: higher = less lag on fast moves
+  deadzone: 2.5,       // px: movements smaller than this don't move the cursor (soft, no steps)
+  holdShape: 2.5,      // shape change speed (palm lengths / s) that counts as "a gesture is starting"
+  holdBreak: 45,       // px of real hand movement that ends the hold (so dragging still works)
+  holdLookbackMs: 90,  // the hold goes back to where the cursor was this long ago (before the drift began)
+  catchUpPx: 220,      // after a hold that ended because the fingers settled, the gap closes by ~63% per this much movement
+  dragCatchUpPx: 70,   // ...and after a hold that ended because the hand really moved (a drag): catch up fast
   lostGraceMs: 250,    // a hand that disappears this briefly keeps its grab
   poseFrames: 4,       // frames a pose must hold before it counts
   swipeMs: 400, swipeDist: 0.28, swipeCooldownMs: 900,
@@ -30,6 +41,13 @@ export class OneEuro {
     const dx = this.dx.f((x - this.prev) / dt, OneEuro.alpha(this.dCutoff, dt)); this.prev = x;
     return this.x.f(x, OneEuro.alpha(this.minCutoff + this.beta * Math.abs(dx), dt));
   }
+}
+
+// Palm centre: wrist + the four knuckles. Stays put while fingers curl.
+export const PALM = [0, 5, 9, 13, 17];
+export function palmCentre(lm) {
+  let x = 0, y = 0; for (const i of PALM) { x += lm[i].x; y += lm[i].y; }
+  return { x: x / PALM.length, y: y / PALM.length };
 }
 
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
@@ -61,7 +79,7 @@ export function poseOf(shape, pinching) {
 export class GestureEngine {
   constructor(opts = {}) { this.opts = { ...DEFAULTS, ...opts }; this.tracks = []; this.W = 1280; this.H = 720; }
   setSize(W, H) { this.W = W; this.H = H; }
-  set(opts) { Object.assign(this.opts, opts); for (const tr of this.tracks) tr.fx.minCutoff = tr.fy.minCutoff = this.opts.smoothing; }
+  set(opts) { Object.assign(this.opts, opts); for (const tr of this.tracks) { tr.fx.minCutoff = tr.fy.minCutoff = this.opts.smoothing; tr.fx.beta = tr.fy.beta = this.opts.beta; } }
 
   // Camera coords (0..1, not mirrored) → screen pixels (mirrored, so moving your hand right moves the cursor right).
   toScreen(x, y) {
@@ -90,25 +108,62 @@ export class GestureEngine {
         this.tracks.splice(this.tracks.indexOf(tr), 1);
       }
     }
-    const cursors = this.tracks.map(tr => ({ id: tr.id, x: tr.x, y: tr.y, down: tr.down, pose: tr.pose, pinch: tr.pinchStrength, visible: tr.visible, handedness: tr.handedness, wx: tr.wx, wy: tr.wy }));
+    const cursors = this.tracks.map(tr => ({ id: tr.id, x: tr.x, y: tr.y, down: tr.down, pose: tr.pose, pinch: tr.pinchStrength, visible: tr.visible, handedness: tr.handedness, wx: tr.wx, wy: tr.wy, held: !!tr.hold }));
     return { cursors, events };
   }
 
   newTrack(t) {
     const used = new Set(this.tracks.map(tr => tr.id)); let id = 1; while (used.has(id)) id++;
     const tr = { id, seen: t, down: false, pose: 'other', cand: null, candN: 0, hist: [], palmHist: [], lastSwipe: -1e9, fistStart: null, fistFired: false,
-      fx: new OneEuro(this.opts.smoothing, 0.01), fy: new OneEuro(this.opts.smoothing, 0.01), visible: true, prevPose: null, prevY: 0 };
+      fx: new OneEuro(this.opts.smoothing, this.opts.beta), fy: new OneEuro(this.opts.smoothing, this.opts.beta), visible: true, prevPose: null, prevY: 0,
+      sx: null, sy: null, offX: 0, offY: 0, hold: null, shapeSpeed: 0, prevShape: null, prevT: t, out: [] };
     this.tracks.push(tr); return tr;
+  }
+
+  // Cursor position: filter → soft dead zone → gesture hold / catch-up offset.
+  position(tr, a, shape, t) {
+    const o = this.opts;
+    const [rx, ry] = this.toScreen(a.x, a.y);
+    const fx = tr.fx.filter(rx, t), fy = tr.fy.filter(ry, t);
+    if (tr.sx === null) { tr.sx = fx; tr.sy = fy; }
+    const ddx = fx - tr.sx, ddy = fy - tr.sy, dd = Math.hypot(ddx, ddy);
+    const px = tr.sx, py = tr.sy;
+    if (dd > o.deadzone) { const k = (dd - o.deadzone) / dd; tr.sx += ddx * k; tr.sy += ddy * k; }
+    const moved = Math.hypot(tr.sx - px, tr.sy - py);
+
+    // How fast is the hand changing shape? (pinch gap and finger curls, in palm lengths per second)
+    const v = [shape.pinchDist, shape.curl.index, shape.curl.middle, shape.curl.ring, shape.curl.pinky];
+    const dt = Math.max(0.005, (t - tr.prevT) / 1000);
+    if (tr.prevShape) {
+      const sp = Math.hypot(...v.map((x, i) => x - tr.prevShape[i])) / dt;
+      tr.shapeSpeed = tr.shapeSpeed * 0.5 + sp * 0.5;
+    }
+    tr.prevShape = v; tr.prevT = t;
+
+    if (!tr.hold && tr.shapeSpeed > o.holdShape) {
+      // Go back to before the drift started.
+      const back = tr.out.find(h => h.t >= t - o.holdLookbackMs) || { x: tr.sx + tr.offX, y: tr.sy + tr.offY, sx: tr.sx, sy: tr.sy };
+      tr.hold = { x: back.x, y: back.y, sx: back.sx, sy: back.sy, calm: null };
+    }
+    if (tr.hold) {
+      const h = tr.hold;
+      tr.offX = h.x - tr.sx; tr.offY = h.y - tr.sy;
+      if (Math.hypot(tr.sx - h.sx, tr.sy - h.sy) > o.holdBreak) { tr.hold = null; tr.catchUp = o.dragCatchUpPx; }  // real movement: let go
+      else if (tr.shapeSpeed < o.holdShape * 0.4) { h.calm ??= t; if (t - h.calm > 150) { tr.hold = null; tr.catchUp = o.catchUpPx; } } // shape settled
+      else h.calm = null;
+    } else if (moved > 0) { const f = Math.exp(-moved / (tr.catchUp || o.catchUpPx)); tr.offX *= f; tr.offY *= f; }
+
+    tr.x = Math.min(this.W, Math.max(0, tr.sx + tr.offX)); tr.y = Math.min(this.H, Math.max(0, tr.sy + tr.offY));
+    tr.out.push({ t, x: tr.x, y: tr.y, sx: tr.sx, sy: tr.sy }); while (tr.out.length && t - tr.out[0].t > 400) tr.out.shift();
   }
 
   step(tr, hand, t, events) {
     const o = this.opts, lm = hand.lm;
     tr.seen = t; tr.visible = true; tr.wx = lm[0].x; tr.wy = lm[0].y; tr.handedness = hand.handedness;
-    const [rx, ry] = this.toScreen((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2);
-    tr.x = tr.fx.filter(rx, t); tr.y = tr.fy.filter(ry, t);
+    const s = handShape(hand);
+    this.position(tr, palmCentre(lm), s, t);
     tr.hist.push({ t, x: tr.x, y: tr.y }); while (tr.hist.length && t - tr.hist[0].t > 300) tr.hist.shift();
 
-    const s = handShape(hand);
     tr.pinchStrength = Math.min(1, Math.max(0, (0.9 - s.pinchDist) / (0.9 - o.pinchOn)));
     // A fist can bring thumb and index tips together too; a real pinch keeps the index finger mostly out.
     const indexOut = s.curl.index > 0.9;

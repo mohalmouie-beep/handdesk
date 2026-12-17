@@ -13,7 +13,8 @@ const TEXT = {
 };
 export const GUIDE = `Gestures (hand in front of the camera, palm facing it)
 
-POINT  the cursor sits between your thumb and index finger
+POINT  the cursor follows the middle of your palm
+       (it holds still while you pinch or close your hand)
 TAP    pinch and release quickly: select, press buttons
 OPEN   tap twice on a file or folder
 GRAB   pinch and hold, move, release: move windows and files

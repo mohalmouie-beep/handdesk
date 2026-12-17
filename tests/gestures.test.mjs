@@ -73,5 +73,39 @@ test('victory sign moved down → scroll events', () => {
   assert.ok(s.length > 5 && s.every(e => e.dy > 0));
 });
 
+// The problem that motivated the gesture hold: closing the hand drags the whole hand (and the cursor) down.
+const drift = (frames, k) => 0.07 * Math.min(1, k); // palm sinks 7% of the screen (≈ 42 px) while closing
+test('closing into a fist while the palm sinks: cursor holds its place', () => {
+  const seq = [...repeat(15, () => ({ close: 0, d: 0 })), ...repeat(6, i => ({ close: (i + 1) / 6, d: drift(6, (i + 1) / 6) })), ...repeat(20, () => ({ close: 1, d: 0.07 }))];
+  const g = new GestureEngine(); g.setSize(1000, 600);
+  let y0, maxDev = 0;
+  seq.forEach((s, i) => { const c = g.update([makeHand({ y: 0.5 + s.d, close: s.close })], i * 33).cursors[0]; if (i === 14) y0 = c.y; if (i > 14) maxDev = Math.max(maxDev, Math.abs(c.y - y0)); });
+  assert.ok(maxDev < 8, `cursor moved ${maxDev.toFixed(1)} px (palm sank 42 px)`);
+});
+
+test('pinching while the hand dips: the grab happens where the cursor was', () => {
+  const g = new GestureEngine(); g.setSize(1000, 600);
+  let y0, down;
+  repeat(15, () => 0).forEach((_, i) => { y0 = g.update([makeHand({ pose: 'point', y: 0.5 })], i * 33).cursors[0].y; });
+  repeat(5, i => i).forEach(i => { const r = g.update([makeHand({ pose: 'point', y: 0.5 + 0.012 * (i + 1), pinch: (i + 1) / 5 })], (15 + i) * 33); down ??= r.events.find(e => e.type === 'down'); });
+  assert.ok(down && Math.abs(down.y - y0) < 6, `down at ${down?.y.toFixed(1)} vs ${y0.toFixed(1)}`);
+});
+
+test('pinch then move the hand 300 px: cursor follows (drag still works)', () => {
+  const g = new GestureEngine(); g.setSize(1000, 600);
+  let c;
+  const frames = [...repeat(15, () => ({ x: 0.3, p: 0 })), ...repeat(4, () => ({ x: 0.3, p: 1 })), ...repeat(20, i => ({ x: 0.3 + 0.3 * (i + 1) / 20, p: 1 })), ...repeat(25, () => ({ x: 0.6, p: 1 }))];
+  frames.forEach((f, i) => { c = g.update([makeHand({ pose: 'point', x: f.x, pinch: f.p })], i * 33).cursors[0]; });
+  assert.ok(c.down && Math.abs(c.x - 600) < 30, `cursor at ${c.x.toFixed(1)}, hand at 600`);
+});
+
+test('a still hand with camera noise: cursor stays steady', () => {
+  const g = new GestureEngine(); g.setSize(1280, 720);
+  const xs = [];
+  repeat(120, i => i).forEach(i => { const c = g.update([makeHand({ jitter: 0.003 })], i * 33).cursors[0]; if (i > 30) xs.push(c.x); });
+  const range = Math.max(...xs) - Math.min(...xs);
+  assert.ok(range < 4, `wobble ${range.toFixed(1)} px`);
+});
+
 console.log(failures ? `\n${failures} failed` : '\nall passed');
 process.exit(failures ? 1 : 0);

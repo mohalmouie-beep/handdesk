@@ -1,7 +1,7 @@
 // Synthetic hands in MediaPipe landmark format, for tests and for the in-page simulator
 // (window.handdesk.sim). Coordinates: camera image, 0..1, not mirrored.
 //
-// makeHand({ x, y, pose, pinch, size }) — (x, y): where the pinch point is on the SCREEN side
+// makeHand({ x, y, pose, pinch, size }) — (x, y): where the palm centre is on the SCREEN side
 // (0..1, already mirrored back for you), pose: 'palm' | 'fist' | 'point' | 'victory', pinch: 0 (open) .. 1 (closed).
 
 // Hand-local frame: wrist at origin, fingers pointing up (-y), palm length (wrist→middle MCP) = 1.
@@ -34,13 +34,17 @@ export function handLocal({ pose = 'palm', pinch = 0 } = {}) {
   return P;
 }
 
-// (sx, sy): screen position (0..1) of the pinch point, assuming the engine's default margin.
-export function makeHand({ x = 0.5, y = 0.5, pose = 'palm', pinch = 0, size = 0.18, margin = 0.12 } = {}) {
-  const P = handLocal({ pose, pinch });
-  const mid = [(P[4][0] + P[8][0]) / 2, (P[4][1] + P[8][1]) / 2];
+// (x, y): screen position (0..1) of the palm centre, assuming the engine's default margin.
+// close: 0..1 blends an open palm into a fist (a hand in the middle of closing).
+// jitter: random noise added to every landmark, as a fraction of the picture (camera noise).
+export function makeHand({ x = 0.5, y = 0.5, pose = 'palm', pinch = 0, close = null, size = 0.18, margin = 0.12, jitter = 0 } = {}) {
+  let P = handLocal({ pose, pinch });
+  if (close !== null) { const A = handLocal({ pose: 'palm' }), B = handLocal({ pose: 'fist' }); P = A.map((a, i) => lerp(a, B[i], close)); }
+  const C = [0, 5, 9, 13, 17], mid = [C.reduce((s, i) => s + P[i][0], 0) / 5, C.reduce((s, i) => s + P[i][1], 0) / 5]; // palm centre
   const mv = margin * 0.8;
   const camX = 1 - (x * (1 - 2 * margin) + margin), camY = y * (1 - 2 * mv) + mv; // inverse of GestureEngine.toScreen
-  const lm = P.map(([px, py]) => ({ x: camX + (px - mid[0]) * size * 0.5625, y: camY + (py - mid[1]) * size, z: 0 })); // 16:9 picture
+  const n = () => (Math.random() - 0.5) * 2 * jitter;
+  const lm = P.map(([px, py]) => ({ x: camX + (px - mid[0]) * size * 0.5625 + n(), y: camY + (py - mid[1]) * size + n(), z: 0 })); // 16:9 picture
   const wl = P.map(([px, py]) => ({ x: px * 0.09, y: py * 0.09, z: 0 })); // ~9 cm palm
   return { lm, wl, handedness: 'Right' };
 }

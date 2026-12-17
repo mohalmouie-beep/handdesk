@@ -8,7 +8,7 @@ An experiment in controlling a computer with hand gestures. It shows a mock desk
 
 | Gesture | Meaning |
 |---|---|
-| Hand in view | A cursor sits between your thumb and index finger. Its ring fills as you close the pinch |
+| Hand in view | The cursor follows the middle of your palm. Its ring fills as you close the pinch. While your fingers close or open (pinch, fist), it holds still (dashed ring), so a gesture acts where you started it |
 | Quick pinch and release | Tap: select a file, press a button |
 | Two taps | Open a file or folder. On a title bar: maximise |
 | Pinch, hold and move | Grab: move windows and files |
@@ -27,7 +27,7 @@ The mouse works too: click = tap, drag = grab, wheel = scale, Shift+click = pin 
 
 ## How it works
 
-- `js/gestures.js`: the gesture engine (pure, no DOM). It keeps the same id for each hand from frame to frame, smooths the cursor with a One Euro filter, and detects pinches with hysteresis: the thumb–index gap is measured in palm lengths with 3D world landmarks, so it does not depend on how far the hand is. It also classifies poses (palm, fist, point, victory) from which fingers are extended, and produces `down`/`up`/`swipe`/`fist`/`scroll` events.
+- `js/gestures.js`: the gesture engine (pure, no DOM). It keeps the same id for each hand from frame to frame, places the cursor at the palm centre (wrist + knuckles, which barely move when fingers curl), holds it still while the hand's shape changes fast (until the shape settles or the whole hand moves more than ~45 px), smooths it with a One Euro filter plus a small dead zone against tremor, and detects pinches with hysteresis: the thumb–index gap is measured in palm lengths with 3D world landmarks, so it does not depend on how far the hand is. It also classifies poses (palm, fist, point, victory) from which fingers are extended, and produces `down`/`up`/`swipe`/`fist`/`scroll` events.
 - `js/desktop.js`: the mock desktop and **what each gesture means**. Every hand (or the mouse) is a pointer with down/move/up, so new meanings go here.
 - `js/hands.js`: the camera and the MediaPipe Hand Landmarker.
 - `js/synth.js`: synthetic hands in MediaPipe's format, for tests and for trying ideas without a camera. In the browser console: `handdesk.sim([{ x: .3, y: .5, pinch: 1 }, { x: .7, y: .5, pose: 'palm' }])`, then `handdesk.sim(null)`.

@@ -11,9 +11,12 @@ const SETTINGS = [
   { key: 'margin', label: 'Reach (camera border ignored)', min: 0, max: 0.3, step: 0.01, value: DEFAULTS.margin, help: 'Higher = small hand moves cover the whole screen' },
   { key: 'pinchOn', label: 'Pinch: closes below', min: 0.1, max: 0.6, step: 0.01, value: DEFAULTS.pinchOn, help: 'Thumb–index gap, in palm lengths' },
   { key: 'pinchOff', label: 'Pinch: opens above', min: 0.2, max: 0.9, step: 0.01, value: DEFAULTS.pinchOff, help: 'Keep above the closing value' },
-  { key: 'smoothing', label: 'Steadiness (filter cutoff)', min: 0.2, max: 4, step: 0.1, value: DEFAULTS.smoothing, help: 'Lower = steadier, more lag' },
+  { key: 'smoothing', label: 'Steadiness (filter cutoff)', min: 0.1, max: 3, step: 0.1, value: DEFAULTS.smoothing, help: 'Lower = steadier but more lag' },
+  { key: 'deadzone', label: 'Ignore tremor below (px)', min: 0, max: 8, step: 0.5, value: DEFAULTS.deadzone, help: 'Tiny movements under this do not move the cursor' },
+  { key: 'holdShape', label: 'Hold cursor when fingers move faster than', min: 0.5, max: 8, step: 0.1, value: DEFAULTS.holdShape, help: 'Lower = holds more readily while you pinch or make a fist' },
+  { key: 'holdBreak', label: 'Hand movement that ends the hold (px)', min: 10, max: 150, step: 5, value: DEFAULTS.holdBreak, help: 'Higher = steadier gestures, but drags start later' },
 ];
-try { const saved = JSON.parse(localStorage.getItem('handdesk-settings') || '{}'); for (const s of SETTINGS) if (saved[s.key] != null) s.value = saved[s.key]; } catch {}
+try { const saved = JSON.parse(localStorage.getItem('handdesk-settings-v2') || '{}'); for (const s of SETTINGS) if (saved[s.key] != null) s.value = saved[s.key]; } catch {}
 
 const engine = new GestureEngine(Object.fromEntries(SETTINGS.map(s => [s.key, s.value])));
 const video = $('video'), source = new HandSource(video);
@@ -29,7 +32,7 @@ const desktop = new Desktop($('desktop'), {
     if (name === 'camera') { if (source.running) desktop.openCamera(); else startCamera(); }
     else if (name === 'camera-stop') stopCamera();
     else if (name === 'hud') $('hud').classList.toggle('open');
-    else if (name === 'setting') { engine.set({ [s.key]: s.value }); localStorage.setItem('handdesk-settings', JSON.stringify(Object.fromEntries(SETTINGS.map(z => [z.key, z.value])))); }
+    else if (name === 'setting') { engine.set({ [s.key]: s.value }); localStorage.setItem('handdesk-settings-v2', JSON.stringify(Object.fromEntries(SETTINGS.map(z => [z.key, z.value])))); }
   },
 });
 
@@ -45,7 +48,7 @@ function drawCursors(cursors) {
     el.style.setProperty('--c', color);
     el.style.transform = `translate(${c.x}px, ${c.y}px)`;
     el.style.setProperty('--p', c.down ? 1 : (c.pinch || 0));
-    el.className = `cursor pose-${c.pose || 'other'}${c.down ? ' down' : ''}${c.visible === false ? ' lost' : ''}${c.id === 'mouse' || c.id === 'pin' ? ' mouse' : ''}`;
+    el.className = `cursor pose-${c.pose || 'other'}${c.held ? ' held' : ''}${c.down ? ' down' : ''}${c.visible === false ? ' lost' : ''}${c.id === 'mouse' || c.id === 'pin' ? ' mouse' : ''}`;
     el.querySelector('b').textContent = c.id === 'pin' ? 'pinned' : c.id === 'mouse' ? '' : ({ pinch: '✊ grab', palm: '🖐', fist: '✊', point: '☝', victory: '✌', other: '' }[c.pose] || '');
   }
   for (const [id, el] of cursorEls) if (!seen.has(id)) { el.remove(); cursorEls.delete(id); }
