@@ -1,6 +1,6 @@
 // Wiring: camera hands → gesture engine → desktop pointers; mouse as a fallback "hand"; inspector HUD.
 import { GestureEngine, DEFAULTS } from './gestures.js';
-import { HandSource, drawPreview } from './hands.js';
+import { HandSource, drawCameraView } from './hands.js';
 import { Desktop } from './desktop.js';
 import { makeHand } from './synth.js';
 
@@ -26,7 +26,8 @@ function log(msg) {
 const desktop = new Desktop($('desktop'), {
   settings: SETTINGS, onLog: log,
   onAction(name, s) {
-    if (name === 'camera') toggleCamera();
+    if (name === 'camera') { if (source.running) desktop.openCamera(); else startCamera(); }
+    else if (name === 'camera-stop') stopCamera();
     else if (name === 'hud') $('hud').classList.toggle('open');
     else if (name === 'setting') { engine.set({ [s.key]: s.value }); localStorage.setItem('handdesk-settings', JSON.stringify(Object.fromEntries(SETTINGS.map(z => [z.key, z.value])))); }
   },
@@ -72,26 +73,67 @@ function frame(now) {
   drawCursors(all);
   desktop.updateHover(all);
   if ($('hud').classList.contains('open')) {
-    $('preview').style.display = source.running ? '' : 'none';
-    if (source.running) drawPreview($('preview'), video, lastHands, COLORS);
     $('hands').innerHTML = handCursors.length ? handCursors.map(c => `<div style="color:${COLORS[(c.id - 1) % 4]}">hand ${c.id} · ${c.pose}${c.down ? ' (held)' : ''} <span class="bar"><span style="width:${(c.pinch * 100) | 0}%"></span></span></div>`).join('') : '<div class="dim">no hands seen</div>';
     $('fps').textContent = source.running ? `${fps.toFixed(0)} fps` : simHands ? 'simulated' : 'camera off';
   }
+  drawCamera();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// ---------- camera on/off ----------
-async function toggleCamera() {
-  if (source.running) { source.stop(); handCursors.forEach(c => c.down && desktop.pointerUp(c.id)); handCursors = []; engine.tracks = []; setCamUI(); return; }
-  $('status').textContent = ''; $('status').classList.add('show');
-  try { await source.start(s => { $('status').textContent = s; }); $('status').classList.remove('show'); $('hud').classList.add('open'); desktop.toast('Camera on: raise a hand'); }
-  catch (e) { $('status').textContent = e.message; setTimeout(() => $('status').classList.remove('show'), 6000); }
-  setCamUI();
+// Camera window: draw what the tracker sees.
+function drawCamera() {
+  const w = desktop.wins.find(x => x.fileId === 'camera');
+  if (!w || w.min || w.ws !== desktop.ws) return;
+  const c = w.el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
+  const cw = Math.round(c.clientWidth * dpr), ch = Math.round(c.clientHeight * dpr);
+  if (!cw || !ch) return;
+  if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+  drawCameraView(c, video, source.running ? lastHands : [], handCursors, { margin: engine.opts.margin, colors: COLORS });
 }
-function setCamUI() { document.getElementById('cam-btn').textContent = source.running ? '📷 Camera off' : '📷 Camera'; $('start').classList.toggle('hidden', true); }
-$('start-cam').onclick = toggleCamera;
+
+// ---------- camera on/off, with a progress panel ----------
+const fmtMB = n => (n / 1e6).toFixed(1);
+function onStep(id, state, detail) {
+  const li = document.querySelector(`[data-step="${id}"]`); if (!li) return;
+  li.className = state;
+  if (typeof detail === 'string') li.querySelector('.detail').textContent = detail;
+  else if (detail) {
+    const k = detail.total ? Math.min(1, detail.loaded / detail.total) : 0;
+    li.querySelector('.bar span').style.width = (k * 100).toFixed(1) + '%';
+    li.querySelector('.size').textContent = state === 'done' ? `${fmtMB(detail.loaded)} MB` : `${fmtMB(detail.loaded)} / ${fmtMB(detail.total)} MB · ${Math.round(k * 100)}%`;
+  }
+}
+let starting = false;
+async function startCamera() {
+  if (starting || source.running) return;
+  starting = true;
+  $('start').classList.add('hidden'); $('loading').classList.remove('hidden'); $('load-retry').classList.add('hidden');
+  document.querySelectorAll('[data-step]').forEach(li => { if (!li.classList.contains('done') || li.dataset.step === 'camera' || li.dataset.step === 'tracker') li.className = ''; });
+  try {
+    await source.start(onStep);
+    $('loading').classList.add('hidden');
+    desktop.openCamera();
+    desktop.toast('Camera on: raise a hand');
+    log(`tracker ready (${source.delegate})`);
+  } catch (e) {
+    $('load-retry').classList.remove('hidden');
+    log('camera failed: ' + e.message);
+  }
+  starting = false; setCamUI();
+}
+function stopCamera() {
+  source.stop(); handCursors.forEach(c => c.down && desktop.pointerUp(c.id)); handCursors = []; engine.tracks = []; lastHands = null;
+  desktop.closeFile('camera'); setCamUI();
+}
+function setCamUI() {
+  $('cam-btn').textContent = source.running ? '📷 Camera view' : '📷 Start camera';
+  $('cam-stop').classList.toggle('hidden', !source.running);
+}
+$('start-cam').onclick = startCamera;
 $('start-mouse').onclick = () => $('start').classList.add('hidden');
+$('load-retry').onclick = startCamera;
+$('load-cancel').onclick = () => $('loading').classList.add('hidden');
 
 // ---------- mouse fallback: the mouse is one more "hand" ----------
 let mouse = null, pin = null;

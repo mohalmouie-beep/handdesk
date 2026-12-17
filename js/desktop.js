@@ -49,7 +49,7 @@ const FILES = () => [
   { id: 'aurora', name: 'Aurora.jpg', type: 'image', parent: 'music' },
   { id: 'trash', name: 'Trash', type: 'trash', parent: 'desktop' },
 ];
-const GLYPH = { text: '📄', image: '🖼️', folder: '📁', trash: '🗑️', settings: '⚙️' };
+const GLYPH = { text: '📄', image: '🖼️', folder: '📁', trash: '🗑️', settings: '⚙️', camera: '📷' };
 
 const TAP_MS = 450, TAP_MOVE = 28, DOUBLE_MS = 650, THROW_SPEED = 1600;
 const $ = (s, r = document) => r.querySelector(s);
@@ -64,7 +64,7 @@ export class Desktop {
     root.innerHTML = `
       <div id="topbar"><b>✋ HandDesk</b>
         <div class="ws"><span data-act="ws:0">1</span><span data-act="ws:1">2</span></div>
-        <div class="tb-right"><span data-act="camera" class="tb-btn" id="cam-btn">📷 Camera</span><span data-act="hud" class="tb-btn">🔍 Inspector</span><span data-act="settings" class="tb-btn">⚙️ Tuning</span><span data-act="help" class="tb-btn">❔ Gestures</span><span id="clock"></span></div></div>
+        <div class="tb-right"><span data-act="camera" class="tb-btn" id="cam-btn">📷 Start camera</span><span data-act="camera-stop" class="tb-btn hidden" id="cam-stop">⏹ Stop</span><span data-act="hud" class="tb-btn">🔍 Inspector</span><span data-act="settings" class="tb-btn">⚙️ Tuning</span><span data-act="help" class="tb-btn">❔ Gestures</span><span id="clock"></span></div></div>
       <div id="icons"></div><div id="windows"></div><div id="dock"></div><div id="drag"></div><div id="toast"></div>`;
     this.$icons = $('#icons', root); this.$wins = $('#windows', root); this.$dock = $('#dock', root); this.$drag = $('#drag', root); this.$toast = $('#toast', root);
     this.renderIcons(); this.renderDock(); this.setWs(0, true);
@@ -115,7 +115,7 @@ export class Desktop {
     if (existing) { if (existing.ws !== this.ws) this.setWs(existing.ws); existing.min = false; this.focus(existing); this.applyWin(existing); this.renderDock(); return existing; }
     const kind = f.type === 'text' ? 'text' : f.type;
     const n = this.wins.length;
-    const size = { text: [460, 360], image: [420, 300], folder: [440, 300], trash: [400, 280], settings: [420, 330] }[kind];
+    const size = { text: [460, 360], image: [420, 300], folder: [440, 300], trash: [400, 280], settings: [420, 330], camera: [520, 328] }[kind];
     const w = { id: 'w' + this.nextWin++, fileId, kind, title: f.name, x: 240 + (n % 6) * 36, y: 70 + (n % 6) * 30, w: size[0], h: size[1], rot: 0, ws: this.ws, min: false };
     const el = h('div', 'win kind-' + kind);
     el.dataset.win = w.id;
@@ -125,6 +125,7 @@ export class Desktop {
     if (kind === 'image') { body.style.background = ART[fileId]; body.style.backgroundColor = '#000'; }
     if (kind === 'folder' || kind === 'trash') body.dataset.drop = f.type === 'trash' ? 'trash' : f.id;
     if (kind === 'settings') this.renderSettings(body);
+    if (kind === 'camera') { body.innerHTML = '<canvas class="camview"></canvas>'; w.x = innerWidth - w.w - 16; w.y = innerHeight - w.h - 76; }
     w.el = el; this.wins.push(w); this.$wins.append(el);
     if (kind === 'folder' || kind === 'trash') this.renderFolder(w);
     this.focus(w); this.applyWin(w); this.renderDock();
@@ -136,6 +137,11 @@ export class Desktop {
     if (!this.files.find(f => f.id === 'settings')) this.files.push({ id: 'settings', name: 'Tuning', type: 'settings', parent: 'none' });
     this.open('settings');
   }
+  openCamera() {
+    if (!this.files.find(f => f.id === 'camera')) this.files.push({ id: 'camera', name: 'Camera view', type: 'camera', parent: 'none' });
+    return this.open('camera');
+  }
+  closeFile(id) { const w = this.wins.find(x => x.fileId === id); if (w) this.close(w); }
   renderSettings(body) {
     body.innerHTML = '<p class="hint">Pinch a slider and slide. Changes apply instantly.</p>';
     for (const s of this.settings || []) {

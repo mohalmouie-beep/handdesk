@@ -90,7 +90,7 @@ export class GestureEngine {
         this.tracks.splice(this.tracks.indexOf(tr), 1);
       }
     }
-    const cursors = this.tracks.map(tr => ({ id: tr.id, x: tr.x, y: tr.y, down: tr.down, pose: tr.pose, pinch: tr.pinchStrength, visible: tr.visible, handedness: tr.handedness }));
+    const cursors = this.tracks.map(tr => ({ id: tr.id, x: tr.x, y: tr.y, down: tr.down, pose: tr.pose, pinch: tr.pinchStrength, visible: tr.visible, handedness: tr.handedness, wx: tr.wx, wy: tr.wy }));
     return { cursors, events };
   }
 

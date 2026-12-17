@@ -21,7 +21,9 @@ An experiment in controlling a computer with hand gestures. It shows a mock desk
 
 The mouse works too: click = tap, drag = grab, wheel = scale, Shift+click = pin a second "hand" (to try two-handed scaling), ←/→ = swipe, F = fist.
 
-**Tuning** (top bar) changes the reach, the pinch thresholds and the smoothing. **Inspector** shows the camera with the hand skeletons, the pose of each hand, how closed each pinch is, and a log of every recognised gesture.
+**Camera view** opens when the camera starts: a mirrored picture of what the tracker sees, with each hand's skeleton, the thumb–index pinch gap (green when it counts as a pinch), the pose and pinch amount, and a dashed frame for the part of the picture that covers the screen. It is an ordinary window, so you can move, scale or close it with gestures. While tracking starts, a panel shows each step: camera permission, the download progress of the tracking engine (≈9.6 MB) and hand model (≈7.8 MB), and the tracker warming up.
+
+**Tuning** (top bar) changes the reach, the pinch thresholds and the smoothing. **Inspector** shows the pose of each hand, how closed each pinch is, and a log of every recognised gesture.
 
 ## How it works
 
@@ -43,6 +45,7 @@ Tests:
 ```bash
 node tests/gestures.test.mjs                       # gesture engine on synthetic hands
 npm i -D playwright && node tests/e2e.mjs http://localhost:8000/   # whole page, driven by synthetic hands
+node tests/camera-start.cjs http://localhost:8000/                   # start-up with a fake webcam: loading steps + camera view
 ```
 
 Every push to `main` publishes to GitHub Pages (`.github/workflows/pages.yml`).
